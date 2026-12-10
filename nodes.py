@@ -7,6 +7,7 @@ from pathlib import Path
 from langchain_ollama import ChatOllama
 from langgraph.types import interrupt
 
+from diffcheck import line_for, locate_evidence, parse_diff
 from state import PipelineState, Review
 
 MAX_DIFF_CHARS = 30_000
@@ -40,17 +41,6 @@ def _extract_json(text: str) -> str:
     if not m:
         raise ValueError(f"no JSON object in model reply ({len(text)} chars): {text[:300]!r}")
     return m.group(0)
-
-
-def _diff_lines(diff: str) -> list[str]:
-    """Content lines of the diff with the leading +/-/space marker removed."""
-    out = []
-    for raw in diff.splitlines():
-        if raw.startswith(("+++", "---", "@@", "diff ", "index ")):
-            continue
-        if raw[:1] in ("+", "-", " "):
-            out.append(raw[1:].strip())
-    return out
 
 
 # ---------- Node 1: deterministic precheck (no model) ----------
@@ -93,7 +83,8 @@ def critique(state: PipelineState) -> dict:
         "You are a strict senior reviewer checking another reviewer's notes against the diff. "
         "Keep only findings the diff actually supports, drop anything speculative, "
         "add anything serious that was missed, and return structured findings. "
-        "The evidence field must be one line copied exactly from the diff. "
+        "The evidence field must be copied exactly from the diff: one line, or a few lines separated by newlines. "
+        "Do not worry about line numbers; they are computed automatically. "
         f"Valid file names: {state.get('files', [])}\n\n"
         f"REVIEWER NOTES:\n{state['draft']}\n\nDIFF:\n{state['diff']}"
     )
@@ -120,16 +111,24 @@ def critique(state: PipelineState) -> dict:
 # ---------- Node 4: deterministic validator (no model) ----------
 def validate(state: PipelineState) -> dict:
     review = Review.model_validate(state["review"])
-    lines = _diff_lines(state["diff"])
+    diff_lines = parse_diff(state["diff"])
     files = set(state.get("files", []))
-    errors = []
+    errors, fixes = [], []
     for i, f in enumerate(review.findings, 1):
         if f.file not in files:
             errors.append(f"finding {i}: file '{f.file}' is not in the diff (valid: {sorted(files)})")
-        ev = f.evidence.strip().lstrip("+- ").strip()
-        if not ev or not any(ev in line for line in lines):
-            errors.append(f"finding {i}: evidence '{f.evidence[:80]}' does not appear in the diff")
-    return {"validation_errors": errors}
+            continue
+        matches, missing = locate_evidence(diff_lines, f.file, f.evidence)
+        if missing or not matches:
+            shown = missing[0] if missing else f.evidence
+            errors.append(f"finding {i}: evidence line '{shown[:80]}' does not appear in {f.file}")
+            continue
+        # Line numbers come from the diff, not the model.
+        line, side = line_for(matches)
+        if f.line != line:
+            fixes.append(f"finding {i}: model said line {f.line}, diff says {line} ({side} file)")
+        f.line, f.line_side = line, side
+    return {"review": review.model_dump(), "validation_errors": errors, "line_fixes": fixes}
 
 
 # ---------- Node 5: human approval gate ----------
@@ -139,6 +138,7 @@ def human_review(state: PipelineState) -> dict:
             "question": "Approve this review? Reply 'approve' or 'reject' (optionally 'reject: reason').",
             "attempts": state.get("attempts"),
             "unresolved_validation_errors": state.get("validation_errors", []),
+            "line_numbers_corrected": state.get("line_fixes", []),
             "review": state["review"],
         }
     )
@@ -156,6 +156,8 @@ def finalize(state: PipelineState) -> dict:
     parts = [f"# Code review\n\n{review.summary}\n"]
     for f in review.findings:
         loc = f"{f.file}:{f.line}" if f.line else f.file
+        if f.line_side == "old":
+            loc += " (old file, removed line)"
         parts.append(f"- **{f.severity}** `{loc}`: {f.issue}\n  - evidence: `{f.evidence}`")
     if state.get("validation_errors"):
         parts.append("\n> Approved with unresolved validation errors:\n> " + "\n> ".join(state["validation_errors"]))
