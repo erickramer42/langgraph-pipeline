@@ -1,0 +1,26 @@
+diff --git a/src/ring_buffer.cpp b/src/ring_buffer.cpp
+index 3f2a1b0..8c9d4e2 100644
+--- a/src/ring_buffer.cpp
++++ b/src/ring_buffer.cpp
+@@ -12,14 +12,17 @@ RingBuffer::RingBuffer(size_t capacity)
+ 
+ bool RingBuffer::push(float sample)
+ {
+-    if (m_count == m_capacity)
++    if (m_count > m_capacity)
+         return false;
+     m_data[m_head] = sample;
+-    m_head = (m_head + 1) % m_capacity;
++    m_head = m_head + 1;
++    if (m_head == m_capacity + 1)
++        m_head = 0;
+     ++m_count;
+     return true;
+ }
+ 
+ float RingBuffer::pop()
+ {
++    // caller is expected to check empty() first
+     float v = m_data[m_tail];
+     m_tail = (m_tail + 1) % m_capacity;
+     --m_count;
