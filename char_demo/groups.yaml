@@ -1,0 +1,65 @@
+# Group registry. Each group registers its own table, query templates and thresholds.
+# The core graph (pipeline.py) is shared and never changes per group.
+# A group's warehouse connection may only read the table named here (see warehouse.py).
+#
+# Template placeholders: {table} is always this group's table; {lot} is a validated lot id.
+# "base" templates run on every pass. "drilldown" templates are the only data the model may request.
+
+defaults: &defaults
+  temps_c: [-40, 25, 105]
+  alpha: 0.01              # Holm-adjusted p-value cutoff
+  shift_threshold_mv: 5.0  # a significant shift smaller than this is not reported as an issue
+  robust_z: 3.5            # MAD outlier cutoff
+  max_outlier_dies: 20     # more outlier dies than this is a finding by itself (clean data has ~5-12)
+  base:
+    lot_temp_summary: |
+      SELECT lot, temp_c,
+             count(*)                        AS n_dies,
+             median(vmin_mv)                 AS vmin_median_mv,
+             quantile_cont(vmin_mv, 0.05)    AS vmin_p5_mv,
+             quantile_cont(vmin_mv, 0.95)    AS vmin_p95_mv,
+             avg(CASE WHEN pass_fail = 'PASS' THEN 1 ELSE 0 END) AS pass_rate
+      FROM {table}
+      GROUP BY lot, temp_c
+      ORDER BY lot, temp_c
+    # Rank tests and per-die outliers need per-die values. Pull only these four columns.
+    die_vmin: |
+      SELECT lot, temp_c, die_id, vmin_mv
+      FROM {table}
+  drilldown:
+    wafer_breakdown:
+      description: Per-wafer, per-temp Vmin median for one lot. Shows if a shift is lot-wide or one wafer.
+      sql: |
+        SELECT wafer, temp_c, count(*) AS n_dies, median(vmin_mv) AS vmin_median_mv
+        FROM {table}
+        WHERE lot = '{lot}'
+        GROUP BY wafer, temp_c
+        ORDER BY wafer, temp_c
+    fmax_by_temp:
+      description: Fmax median per temp for one lot and for the reference lots. Shows if speed moved with Vmin.
+      sql: |
+        SELECT CASE WHEN lot = '{lot}' THEN 'lot' ELSE 'reference' END AS grp, temp_c,
+               median(fmax_mhz) AS fmax_median_mhz
+        FROM {table}
+        WHERE lot = '{lot}' OR lot IN ({reference_lots})
+        GROUP BY grp, temp_c
+        ORDER BY grp, temp_c
+
+groups:
+  cpu_npi:
+    <<: *defaults
+    table: syn_cpu_npi_char
+    product: SYN-CPU-A
+    reference_lots: [LOT_A, LOT_B]
+  gpu:
+    <<: *defaults
+    table: syn_gpu_char
+    product: SYN-GPU-B
+    reference_lots: [GLOT_A]
+    shift_threshold_mv: 8.0
+  server:
+    <<: *defaults
+    table: syn_server_char
+    product: SYN-SRV-C
+    reference_lots: [SLOT_A, SLOT_B]
+    alpha: 0.005

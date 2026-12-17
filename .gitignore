@@ -4,3 +4,7 @@ __pycache__/
 *.sqlite
 *.sqlite-*
 out/
+# char_demo: regenerable data and extracts
+char_demo/data/
+char_demo/cache/
+.pytest_cache/

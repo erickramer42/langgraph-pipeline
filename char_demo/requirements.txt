@@ -1,0 +1,7 @@
+# On top of the repo's requirements.txt (langgraph, langchain-ollama, langgraph-checkpoint-sqlite, langfuse, python-dotenv)
+duckdb
+pandas
+pyarrow
+scipy
+pyyaml
+pytest
