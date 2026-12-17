@@ -92,10 +92,13 @@ State is checkpointed to `checkpoints.sqlite` (SqliteSaver), so the human gate c
 
 ## Recorded results (full table in `RESULTS.md`)
 
-- **Cache:** summary query 42.5 ms uncached → 1.4 ms cached; per-die extract (50,400 rows, 4 columns) 60.9 → 3.2 ms.
+- **Cache:** summary query 40.7 ms uncached → 1.5 ms cached; per-die extract (50,400 rows, 4 columns) 54.4 → 3.6 ms.
   Local DuckDB, no simulated latency, so this understates what a cache saves against a remote warehouse.
-- **Validator:** 6 of 20 model interpretations failed validation across 10 runs; all 6 passed on the one retry,
-  so 0 of 10 runs reached the human gate with errors left. Every failure was the same: on the clean groups
-  (gpu, server: nothing flagged) the model cited the prompt heading `FLAGGED BY CODE (significant shifts)` as a stat
-  name. cpu_npi runs passed first time, asked for `wafer_breakdown(LOT_D)`, saw the shift is on every wafer, then chose distribute.
+- **Validator:** 0 of 14 model interpretations failed validation across 10 runs. cpu_npi runs asked for
+  `wafer_breakdown(LOT_D)`, saw the shift is on every wafer, then chose distribute; gpu and server (nothing flagged)
+  chose distribute first time.
+- **What the validator caught before that:** the first 10-run measurement had 6 of 20 interpretations fail (all fixed
+  by the one retry). Every failure was on the clean groups: with nothing flagged, the model cited the prompt heading
+  `FLAGGED BY CODE (significant shifts)` as a stat name. The prompt now labels those lines as context, not stats, and says
+  which stats to cite when nothing is flagged. The validator found the failure; the prompt change fixed the cause.
 - Temperature 0, so repeat runs of one group are near-identical; the variation is across groups.

@@ -51,9 +51,12 @@ Rules:
 - Drill-down templates (requested_query.template), each takes one lot:
 {drill}
 - Drill-downs already fetched (their stats are in STATS, do not request them again): {done_s}
+- evidence[].stat must be a key from the STATS table below. The CONTEXT lines are not stats; never cite them.
+  If nothing is flagged, cite the median_shift_mv and mwu_p_holm stats that show the lots are within limits.
 
-FLAGGED BY CODE (significant shifts): {json.dumps(analysis['flagged_shifts'])}
-OUTLIER DIES OVER LIMIT: {analysis['outliers_flagged']}
+CONTEXT (not stats):
+- significant shifts flagged by code: {json.dumps(analysis['flagged_shifts'])}
+- outlier dies over limit: {analysis['outliers_flagged']}
 
 STATS:
 {json.dumps(analysis['stats'], indent=0)}{fb}"""
